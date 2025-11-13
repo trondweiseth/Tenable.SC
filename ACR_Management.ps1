@@ -1,20 +1,21 @@
 <# =====================================================================
-   TENABLE SECURITY CENTER – ACR MANAGEMENT SCRIPT
-   Functions for viewing, updating, and resetting Asset Criticality Ratings
+   TENABLE SECURITY CENTER – ACR & AES MANAGEMENT SCRIPT
+   Functions for viewing, updating, and resetting Asset Criticality Rating (ACR)
+   and retrieving Asset Exposure Score (AES)
    ===================================================================== #>
 
 # ===== CONFIGURATION =====
-$global:scURL = "https://contoso.corp"
+$global:scURL = "https://tenable.prod.ktio.no"
 
 # ===== API KEYS PER ROLE =====
 $global:APIKeys = @{
     user = @{
-        AccessKey = "KEY"
-        SecretKey = "KEY"
+        AccessKey = ""
+        SecretKey = ""
     }
     admin = @{
-        AccessKey = "ADMKEY"
-        SecretKey = "ADMKEY"
+        AccessKey = ""
+        SecretKey = ""
     }
 }
 
@@ -40,21 +41,33 @@ function Set-APIHeaders {
     }
 }
 
-function Set-APIAdminAccess { $global:access = "admin" ; Set-APIHeaders }
-function Set-APIUserAccess  { $global:access = "user"  ; Set-APIHeaders }
+function Set-APIAdminAccess { 
+    $global:access = "admin" 
+    Set-APIHeaders 
+}
 
-# Default role
+function Set-APIUserAccess  { 
+    $global:access = "user"  
+    Set-APIHeaders 
+}
+
+# Default to user role
 Set-APIUserAccess
 
 # =====================================================================
-#   FETCH HOST ASSETS
+#   FETCH HOST ASSETS (INCLUDING ACR + AES)
 # =====================================================================
 function Get-Hosts {
+    <#
+        .SYNOPSIS
+            Retrieves host assets from Tenable Security Center including
+            ACR (Asset Criticality Rating) and AES (Asset Exposure Score).
+    #>
     [CmdletBinding()]
     param(
         [int]$Limit = 5000
     )
-    $url = "$($global:scURL)/rest/hosts?limit=$Limit&fields=id,uuid,ipAddress,dns,name,acr"
+    $url = "$($global:scURL)/rest/hosts?limit=$Limit&fields=id,uuid,ipAddress,dns,name,acr,aes"
     try {
         $resp = (Invoke-RestMethod -Uri $url -Headers $global:headers -Method Get -SkipCertificateCheck).response
         return $resp
@@ -65,16 +78,24 @@ function Get-Hosts {
 }
 
 # =====================================================================
-#   DISPLAY HOSTS WITH ACR INFO
+#   DISPLAY HOSTS WITH ACR & AES INFORMATION
 # =====================================================================
 function Show-Hosts {
+    <#
+        .SYNOPSIS
+            Displays all hosts with their ACR, AES, and overwrite status.
+        .PARAMETER Filter
+            Optional string to filter by hostname or IP.
+    #>
     [CmdletBinding()]
     param(
         [string]$Filter = ""
     )
 
     $hosts = Get-Hosts
-    if ($Filter) { $hosts = $hosts | Where-Object { $_.dns -match $Filter -or $_.ipAddress -match $Filter } }
+    if ($Filter) { 
+        $hosts = $hosts | Where-Object { $_.dns -match $Filter -or $_.ipAddress -match $Filter } 
+    }
 
     $hosts | Select-Object `
         ipAddress,
@@ -82,15 +103,27 @@ function Show-Hosts {
         @{n='ACR';e={$_.acr.score}},
         @{n='OverwrittenACR';e={$_.acr.overwrittenScore}},
         @{n='EffectiveACR';e={ if ($_.acr.overwritten -eq $true) { $_.acr.overwrittenScore } else { $_.acr.score } }},
+        @{n='AES';e={$_.aes.score}},
         @{n='Overwritten';e={$_.acr.overwritten}},
-        @{n='UUID';e={$_.uuid}} |
-    Format-Table -AutoSize
+        @{n='UUID';e={$_.uuid}}
 }
 
 # =====================================================================
 #   SET / OVERRIDE MANUAL ACR
 # =====================================================================
 function Set-ACR {
+    <#
+        .SYNOPSIS
+            Sets a manual (overwritten) ACR value for one or more hosts.
+        .PARAMETER UUID
+            One or multiple host UUIDs.
+        .PARAMETER ACR
+            The manual ACR value to apply (1–10).
+        .PARAMETER Notes
+            A comment describing why the ACR was changed.
+        .PARAMETER Reason
+            Optional label describing the reason category.
+    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string[]]$UUID,
@@ -123,6 +156,12 @@ function Set-ACR {
 #   RESET ACR TO TENABLE DEFAULT (REMOVE OVERRIDE)
 # =====================================================================
 function Reset-ACR {
+    <#
+        .SYNOPSIS
+            Resets a host's ACR back to automatic Tenable calculation.
+        .PARAMETER UUID
+            One or multiple host UUIDs.
+    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string[]]$UUID,
@@ -149,16 +188,21 @@ function Reset-ACR {
 }
 
 # =====================================================================
-#   LIST ALL HOSTS WITH MANUAL ACR OVERRIDES
+#   LIST ALL HOSTS WITH MANUAL ACR OVERRIDES (INCLUDING AES)
 # =====================================================================
 function Get-OverwrittenACR {
+    <#
+        .SYNOPSIS
+            Lists all hosts that currently have manually overwritten ACR values.
+            Includes AES score for context.
+    #>
     $hosts = Get-Hosts
     $hosts | Where-Object { $_.acr.overwritten -eq $true } |
     Select-Object ipAddress, dns,
         @{n='OverwrittenScore';e={$_.acr.overwrittenScore}},
+        @{n='AES';e={$_.aes.score}},
         @{n='Notes';e={$_.acr.notes}},
-        @{n='UUID';e={$_.uuid}} |
-    Format-Table -AutoSize
+        @{n='UUID';e={$_.uuid}}
 }
 
 # =====================================================================
@@ -175,6 +219,6 @@ Set-ACR -UUID "0c8e574b-33ef-4a5b-b472-ee0b5b53d809","502fef36-9211-4184-adb3-be
 # Reset ACR to Tenable default
 Reset-ACR -UUID "0c8e574b-33ef-4a5b-b472-ee0b5b53d809"
 
-# List all hosts with manual ACR overrides
+# List all hosts with manual ACR overrides (including AES)
 Get-OverwrittenACR
 #>
